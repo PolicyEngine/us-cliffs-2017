@@ -47,7 +47,6 @@ from cliffs2017.decompose import NET, decompose, household_values
 from cliffs2017.medicaid import load_totals
 from cliffs2017.simulation import build_simulation
 
-
 YEARS = (2017, 2025)
 MEDICAID_TOTALS = Path(__file__).parents[1] / "results" / "medicaid"
 
@@ -60,7 +59,7 @@ def configured(dataset, system, year, health):
     data = dataset
     if year < int(dataset.time_period):
         data, _ = deflate(dataset, system, year)
-    options = dict(health=health, aca_before_2018=year < 2018, leave_out_csfp=year >= 2024)
+    options = {"health": health, "aca_before_2018": year < 2018, "leave_out_csfp": year >= 2024}
     if health:
         path = MEDICAID_TOTALS / f"totals_{year}_p4_s0.json"
         if not path.exists():
@@ -225,6 +224,28 @@ def test_cut_matches_fresh_simulation(system, small_dataset, year):
         expected = (fresh_net - base_net)[household_index[rows["person_index"]]]
         np.testing.assert_allclose(rows["d_net"], expected, atol=1.0)
         np.testing.assert_allclose(rows["alt_aca_magi_fraction"], fresh_fraction[rows["person_index"]], atol=1e-6)
+
+
+def test_cut_below_400_restores_2017_credit():
+    from policyengine_us import Simulation
+    from test_counted_once import household
+
+    from cliffs2017.simulation import reforms
+
+    year = 2017
+    reform = reforms(health=True, aca_before_2018=True)
+    base = Simulation(situation=household(year, 48_000), reform=reform)
+    fresh = Simulation(situation=household(year, 47_000), reform=reform)
+    columns = ("aca_magi_fraction", "assigned_aca_ptc")
+    row, = decompose_change(base, year, Change(amount=-1_000), columns).itertuples()
+    assert row.base_aca_magi_fraction > 4 > row.alt_aca_magi_fraction
+    assert row.base_assigned_aca_ptc == 0
+    assert row.alt_assigned_aca_ptc > 1_000
+    assert row.alt_assigned_aca_ptc == pytest.approx(fresh.calculate("assigned_aca_ptc", year)[0])
+    assert row.d_net == pytest.approx(
+        (household_values(fresh, [NET], year)[NET] - household_values(base, [NET], year)[NET])[0]
+    )
+    assert moves_against(row.change, row.d_net_single_ptc)
 
 
 def test_without_health_drops_only_health_parts():

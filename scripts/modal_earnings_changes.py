@@ -5,8 +5,7 @@ scripts/modal-requirements.txt, frozen from the environment that ran the committ
 parts. It runs one change for one household part, exactly as
 scripts/run_earnings_changes.sh would, and writes the change's totals and per-person
 rows to the Modal volume ``us-cliffs-2017-changes`` under the same paths the script
-uses here. The local entrypoint copies each result into this checkout as it lands, and
-never overwrites a change already written here.
+uses here. The local entrypoint copies both files for each scheduled change as it lands.
 
 Every part's $1,000 raise still has to reproduce the committed part to 1e-9
 (``reproduces_committed_part``), so a container whose arithmetic differs from the
@@ -15,13 +14,14 @@ machine that ran the committed parts shows up there, and the summary refuses tha
 usage:
   modal run --detach scripts/modal_earnings_changes.py [--years 2017,2025] [--parts 0,1,2,3]
       [--changes=+5000,-5000] [--dry-run]   # "=" so a leading minus is not read as a flag
-  modal run scripts/modal_earnings_changes.py --check      # one container: environment only
+  modal run scripts/modal_earnings_changes.py --check-only # one container: environment only
   modal run scripts/modal_earnings_changes.py --fetch      # copy what the volume holds
 """
 
 from __future__ import annotations
 
 import base64
+import json
 import os
 import subprocess
 import sys
@@ -71,20 +71,20 @@ def run_change(year: int, part: int, change: str) -> dict:
     os.chdir(REMOTE)
     run = subprocess.run(
         [sys.executable, "scripts/earnings_changes.py", "--year", str(year), "--part", str(part), f"--changes={change}"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )
     files = {}
     for folder in ("results/earnings_changes/parts", "results/parts/per_person"):
         for path in sorted(Path(REMOTE, folder).rglob("*")):
-            if path.is_file() and not path.name.endswith(".tmp"):
+            if path.is_file() and path.name.endswith((".json", ".csv.gz")) and not path.name.endswith(".tmp.gz"):
                 rel = str(path.relative_to(REMOTE))
                 target = Path("/vol", rel)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(path.read_bytes())
                 files[rel] = base64.b64encode(path.read_bytes()).decode()
     volume.commit()
-    return dict(year=year, part=part, change=change, rc=run.returncode,
-                stdout=run.stdout[-3000:], stderr=run.stderr[-3000:], files=files)
+    return {"year": year, "part": part, "change": change, "rc": run.returncode,
+                "stdout": run.stdout[-3000:], "stderr": run.stderr[-3000:], "files": files}
 
 
 @app.function()
@@ -96,18 +96,14 @@ def check() -> dict:
     from cliffs2017.run import code_version
 
     status = subprocess.run(["git", "status", "--porcelain", "--", "cliffs2017", "scripts/earnings_changes.py"],
-                            capture_output=True, text=True)
-    return dict(code=code_version(), status=status.stdout, status_rc=status.returncode, stderr=status.stderr,
-                versions={p: metadata.version(p) for p in ("policyengine-us", "policyengine-core", "numpy", "pandas")},
-                results=sorted(str(p) for p in Path("results").rglob("*.json"))[:5])
+                            capture_output=True, text=True, check=False)
+    return {"code": code_version(), "status": status.stdout, "status_rc": status.returncode, "stderr": status.stderr,
+                "versions": {p: metadata.version(p) for p in ("policyengine-us", "policyengine-core", "numpy", "pandas")},
+                "results": sorted(str(p) for p in Path("results").rglob("*.json"))[:5]}
 
 
 def _write(rel: str, data: bytes, log) -> None:
     path = ROOT / rel
-    if path.exists():
-        if path.read_bytes() != data:
-            log(f"kept the local {rel}; the container's copy differs")
-        return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
@@ -115,24 +111,40 @@ def _write(rel: str, data: bytes, log) -> None:
     log(f"wrote {rel}")
 
 
+def _copy_pairs(files, read, log, *, replace):
+    for totals in sorted(rel for rel in files if rel.endswith(".json")):
+        data = read(totals)
+        rows = json.loads(data)["per_person_file"]
+        if rows not in files:
+            log(f"missing {rows} for {totals}")
+            continue
+        if not replace and (ROOT / totals).is_file() and (ROOT / rows).is_file():
+            continue
+        _write(rows, read(rows), log)
+        _write(totals, data, log)
+
+
 def _jobs(years: str, parts: str, changes: str) -> list[tuple[int, int, str]]:
-    # cliffs2017.changes names the files; the modal CLI's own Python may lack numpy, so ask the
-    # checkout's environment.
+    # The Modal CLI's own Python may lack the model dependencies.
     python = ROOT / ".venv" / "bin" / "python"
-    texts = changes.split(",")
-    keys = subprocess.run(
+    jobs = subprocess.run(
         [str(python) if python.exists() else "python3", "-c",
-         "import sys; from cliffs2017.changes import parse; print(*(parse(t).key for t in sys.argv[1:]))", *texts],
+         """
+import json, sys
+from scripts.earnings_changes import parse, pending_changes, run_code
+years, parts, texts = [arg.split(",") for arg in sys.argv[1:]]
+changes = {parse(text): text for text in texts}
+code = run_code()
+print(json.dumps([
+    (year, part, changes[change])
+    for year in map(int, years)
+    for part in map(int, parts)
+    for change in pending_changes(year, 4, part, 0, changes, code)
+]))
+""", years, parts, changes],
         cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.split()
-    jobs = []
-    for year in (int(y) for y in years.split(",")):
-        for part in (int(p) for p in parts.split(",")):
-            for text, key in zip(texts, keys, strict=True):
-                done = ROOT / "results" / "earnings_changes" / "parts" / f"changes_{year}_p4_{part}_s0" / f"{key}.json"
-                if not done.exists():
-                    jobs.append((year, part, text))
-    return jobs
+    ).stdout
+    return [(year, part, change) for year, part, change in json.loads(jobs)]
 
 
 @app.local_entrypoint()
@@ -144,7 +156,7 @@ def main(years: str = "2017,2025", parts: str = "0,1,2,3", changes: str = ALL_CH
     def log(message: str) -> None:
         import datetime
 
-        line = f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%M:%SZ} {message}"
+        line = f"{datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ} {message}"
         print(line, flush=True)
         with logfile.open("a") as handle:
             handle.write(line + "\n")
@@ -153,21 +165,28 @@ def main(years: str = "2017,2025", parts: str = "0,1,2,3", changes: str = ALL_CH
         print(check.remote())
         return
     if fetch:
-        for entry in volume.iterdir("/", recursive=True):
-            if entry.type == modal.volume.FileEntryType.FILE:
-                _write(entry.path.lstrip("/"), b"".join(volume.read_file(entry.path)), log)
+        files = {
+            entry.path.lstrip("/") for entry in volume.iterdir("/", recursive=True)
+            if entry.type == modal.volume.FileEntryType.FILE
+        }
+        _copy_pairs(files, lambda rel: b"".join(volume.read_file("/" + rel)), log, replace=False)
         return
     jobs = _jobs(years, parts, changes)
     log(f"{len(jobs)} changes to run: {jobs}")
     if dry_run:
         return
+    failed = False
     for result in run_change.starmap(jobs, return_exceptions=True, wrap_returned_exceptions=False, order_outputs=False):
         if isinstance(result, BaseException):
             log(f"a container failed: {result!r}")
+            failed = True
             continue
         last = (result["stdout"].strip().splitlines() or [""])[-1]
         log(f"{result['year']} part {result['part']} {result['change']}: rc={result['rc']} {last}")
         if result["rc"] != 0:
             log("stderr: " + result["stderr"][-1500:].replace("\n", " | "))
-        for rel, data in result["files"].items():
-            _write(rel, base64.b64decode(data), log)
+            failed = True
+        files = result["files"]
+        _copy_pairs(files, lambda rel, files=files: base64.b64decode(files[rel]), log, replace=True)
+    if failed:
+        raise SystemExit(f"Some earnings changes failed. See {logfile}.")

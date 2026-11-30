@@ -2,8 +2,8 @@
 proportion to earnings, and cuts.
 
 PolicyEngine-US tests for a cliff with one change, a $1,000 raise
-(``simulation.marginal_tax_rate_delta``) for each of the two highest-income
-adults in a household. This module runs the same test with any change, in
+(``simulation.marginal_tax_rate_delta``), for up to two adults per household
+ranked by market income. This module runs the same test with any change, in
 dollars or as a share of the adult's earnings, upward or downward:
 
 - an adult *faces a cliff* under a raise when their household's net income
@@ -17,7 +17,7 @@ them: ``change * d_net < 0``.
 A raise in dollars goes to every measured adult, as the model's own test does,
 whether or not they have earnings. A cut in dollars goes only to adults whose
 earnings reach it, and a change in proportion to earnings only to adults with
-earnings, so neither leaves anyone with negative earnings. "Earnings" here are
+earnings. Existing losses can remain after a cut. "Earnings" here are
 the positive parts of wages and both kinds of self-employment income, the
 amounts PolicyEngine-US's ``earnings_increments`` splits a change across: each
 part moves in proportion to its share, so a cut no larger than the total
@@ -188,7 +188,7 @@ def decompose_change(
         raise ValueError(f"the change {change.label} reaches nobody")
     out = pd.concat(rows, ignore_index=True)
     premium = f"d_{MARKETPLACE_PREMIUM}"
-    out["d_net_single_ptc"] = out["d_net"] - (out[premium] if premium in out else 0)
+    out["d_net_single_ptc"] = out["d_net"] - out.get(premium, 0)
     return out
 
 

@@ -16,7 +16,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.earnings_changes_summary import driver, either_side, moving_parts  # noqa: E402
+from scripts.earnings_changes_summary import driver, either_side, moving_parts
 
 
 @given(st.data())
@@ -86,9 +86,9 @@ def test_code_hash_at_head_matches_code_version():
     from scripts.earnings_changes_summary import code_hash_at
 
     dirty = subprocess.run(["git", "status", "--porcelain", "--", "cliffs2017"], cwd=ROOT,
-                           capture_output=True, text=True).stdout.strip()
+                           capture_output=True, text=True, check=True).stdout.strip()
     untracked = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "--", "cliffs2017"],
-                               cwd=ROOT, capture_output=True, text=True).stdout.strip()
+                               cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
     if dirty or untracked:
         pytest.skip("cliffs2017/ differs from HEAD")
     assert code_hash_at("HEAD") == code_version()["cliffs2017_sha256"]
@@ -97,15 +97,19 @@ def test_code_hash_at_head_matches_code_version():
 def test_check_code_accepts_commits_with_the_same_code_and_refuses_others():
     import pytest
 
-    from scripts.earnings_changes_summary import check_code, code_hash_at, script_hash_at
+    from scripts.earnings_changes_summary import (
+        check_code,
+        code_hash_at,
+        script_hash_at,
+    )
 
-    good = dict(commit="HEAD", cliffs2017_sha256=code_hash_at("HEAD"),
-                script_sha256=script_hash_at("HEAD", "scripts/earnings_changes.py"))
-    assert check_code(2017, [dict(code=good), dict(code=good)])["commits"] == ["HEAD"]
+    good = {"commit": "HEAD", "cliffs2017_sha256": code_hash_at("HEAD"),
+                "script_sha256": script_hash_at("HEAD", "scripts/earnings_changes.py")}
+    assert check_code(2017, [{"code": good}, {"code": good}])["commits"] == ["HEAD"]
     with pytest.raises(ValueError, match="different code"):
-        check_code(2017, [dict(code=good), dict(code=dict(good, script_sha256="0" * 64))])
+        check_code(2017, [{"code": good}, {"code": dict(good, script_sha256="0" * 64)}])
     with pytest.raises(ValueError, match="doesn't hold"):
-        check_code(2017, [dict(code=dict(good, cliffs2017_sha256="0" * 64))])
+        check_code(2017, [{"code": dict(good, cliffs2017_sha256="0" * 64)}])
 
 
 def _write_part(root, year, part, keys, reproduces=True):
@@ -130,14 +134,14 @@ def _write_part(root, year, part, keys, reproduces=True):
         )
         rows = rows_dir / f"changes_{year}_p4_{part}_s0_{key}.csv.gz"
         frame.to_csv(rows, index=False)
-        record = dict(
-            year=year, parts=4, part=part, seed=0, versions={"x": "1"}, stored_input_renames={}, health_parts=[],
-            workers=10.0, people_total=20.0, dataset="d", key=key,
-            change=dict(adults_reached=5.0, without_health=dict(people_on_cliff=2.0),
-                        with_health=dict(people_on_cliff=5.0)),
-            reproduces_committed_part=reproduces if key == "raise_1000" else None,
-            per_person_file=str(rows.relative_to(root)), code=dict(commit="c", cliffs2017_sha256="a", script_sha256="b"),
-        )
+        record = {
+            "year": year, "parts": 4, "part": part, "seed": 0, "versions": {"x": "1"}, "stored_input_renames": {}, "health_parts": [],
+            "workers": 10.0, "people_total": 20.0, "dataset": "d", "key": key,
+            "change": {"adults_reached": 5.0, "without_health": {"people_on_cliff": 2.0},
+                        "with_health": {"people_on_cliff": 5.0}},
+            "reproduces_committed_part": reproduces if key == "raise_1000" else None,
+            "per_person_file": str(rows.relative_to(root)), "code": {"commit": "c", "cliffs2017_sha256": "a", "script_sha256": "b"},
+        }
         (folder / f"{key}.json").write_text(json.dumps(record))
 
 
@@ -202,3 +206,41 @@ def test_load_year_reads_only_the_changes_wanted(tmp_path, monkeypatch):
     _write_part(tmp_path, 2017, 2, ["raise_7000"])
     with pytest.raises(ValueError, match="aren't in"):
         summary.load_year(2017, "d", ["raise_1000", "cut_1000"])
+
+
+def test_resume_requires_rows_and_matching_code(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+
+    from scripts import earnings_changes as run
+
+    monkeypatch.setattr(run, "OUT", tmp_path / "totals")
+    monkeypatch.setattr(run, "PER_PERSON", tmp_path / "rows")
+    base, cut = [run.parse(value) for value in ("+1000", "-1000")]
+    args = (2017, 4, 0, 0)
+    totals, rows = run.change_files(*args, base.key)
+    totals.parent.mkdir(parents=True)
+    code = {"cliffs2017_sha256": "a", "script_sha256": "b"}
+    record = {"code": code, "reproduces_committed_part": True}
+    totals.write_text(json.dumps(record))
+    assert run.pending_changes(*args, [base, cut], code) == [base, cut]
+    rows.parent.mkdir()
+    rows.touch()
+    assert run.pending_changes(*args, [base, cut], code) == [cut]
+    assert run.pending_changes(*args, [base, cut], code | {"script_sha256": "c"}) == [base, cut]
+
+    record["reproduces_committed_part"] = False
+    totals.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="failed reproduction"):
+        run.pending_changes(*args, [cut], code)
+
+
+def test_only_complete_summary_uses_published_paths():
+    from scripts import earnings_changes_summary as summary
+
+    full = summary.OUT, summary.MARKDOWN
+    partial = tuple(path.with_stem(path.stem + "_partial") for path in full)
+    assert summary.summary_files(summary.YEARS, summary.ORDER) == full
+    assert summary.summary_files([2017], summary.ORDER) == partial
+    assert summary.summary_files(summary.YEARS, [summary.BASE]) == partial

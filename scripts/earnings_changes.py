@@ -23,9 +23,9 @@ can count who crosses 400% of the poverty line.
 Each change is written as soon as it is done: its weighted totals to
 results/earnings_changes/parts/changes_<year>_p<parts>_<part>_s<seed>/<key>.json
 and its per-person rows to results/parts/per_person/ (git-ignored record-level
-output). A rerun skips the changes already written, so a run that stops loses
-at most the change it was on. Each change builds two branches, and memory grows
-with the branches one process builds, so scripts/run_earnings_changes.sh runs
+output). A rerun skips a change when both files exist and the code hashes match.
+Each change can build two branches. Memory grows with the branches one
+process builds, so scripts/run_earnings_changes.sh runs
 two changes per process.
 
 The $1,000 raise must reproduce the committed part: the count before health
@@ -50,6 +50,7 @@ import gc
 import hashlib
 import json
 import math
+import os
 import subprocess
 import sys
 import time
@@ -62,14 +63,14 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cliffs2017.changes import (  # noqa: E402
+from cliffs2017.changes import (
     decompose_change,
     health_parts,
     moves_against,
     parse,
     without_health,
 )
-from cliffs2017.run import FILENAME, REPO, REVISION, code_version, headline  # noqa: E402
+from cliffs2017.run import FILENAME, REPO, REVISION, code_version, headline
 
 OUT = ROOT / "results" / "earnings_changes" / "parts"
 PER_PERSON = ROOT / "results" / "parts" / "per_person"
@@ -93,6 +94,34 @@ def change_files(year: int, parts: int, part: int, seed: int, key: str) -> tuple
     """Where one change's totals and per-person rows go."""
     name = stem(year, parts, part, seed)
     return OUT / name / f"{key}.json", PER_PERSON / f"{name}_{key}.csv.gz"
+
+
+def run_code() -> dict:
+    return dict(code_version(), script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+
+
+def pending_changes(year, parts, part, seed, changes, code):
+    """Resume only paired outputs made with the current code."""
+
+    def current(path):
+        if not path.is_file():
+            return None
+        record = json.loads(path.read_text())
+        if all(record["code"][k] == code[k] for k in ("cliffs2017_sha256", "script_sha256")):
+            return record
+        return None
+
+    base_path, _ = change_files(year, parts, part, seed, BASE)
+    base_record = current(base_path)
+    if base_record is not None and base_record.get("reproduces_committed_part") is not True:
+        raise ValueError(f"{base_path}: $1,000 raise failed reproduction; remove this file to retry")
+
+    pending = []
+    for change in changes:
+        json_path, rows_path = change_files(year, parts, part, seed, change.key)
+        if not rows_path.is_file() or current(json_path) is None:
+            pending.append(change)
+    return pending
 
 
 def uncommitted() -> str:
@@ -122,12 +151,16 @@ def main() -> int:
     parser.add_argument("--part", type=int, required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--changes", default=CHANGES)
-    parser.add_argument("--todo", action="store_true", help="print how many of the changes aren't written yet, and stop")
+    parser.add_argument("--todo", action="store_true", help="print how many changes need to run, and stop")
     args = parser.parse_args()
     changes = [parse(text) for text in args.changes.split(",")]
     if len({c.key for c in changes}) != len(changes):
         parser.error("a change appears twice")
-    todo = [c for c in changes if not change_files(args.year, args.parts, args.part, args.seed, c.key)[0].exists()]
+    code = run_code()
+    try:
+        todo = pending_changes(args.year, args.parts, args.part, args.seed, changes, code)
+    except ValueError as error:
+        sys.exit(str(error))
     if args.todo:
         print(len(todo))
         return 0
@@ -145,17 +178,16 @@ def main() -> int:
     dirty = uncommitted()
     if dirty:
         sys.exit(f"commit these first, so the recorded commit holds the code:\n{dirty}")
-    code = dict(code_version(), script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     health_path, health = committed_part(args.year, "health", args.parts, args.part, args.seed)
     plain_path, plain = committed_part(args.year, "plain", args.parts, args.part, args.seed)
-    wanted = dict(
-        year=args.year,
-        aca_before_2018=args.year < 2018,
-        leave_out_csfp=args.year >= 2024,
-        parts=args.parts,
-        part=args.part,
-        seed=args.seed,
-    )
+    wanted = {
+        "year": args.year,
+        "aca_before_2018": args.year < 2018,
+        "leave_out_csfp": args.year >= 2024,
+        "parts": args.parts,
+        "part": args.part,
+        "seed": args.seed,
+    }
     for path, committed in ((health_path, health), (plain_path, plain)):
         for key, value in wanted.items():
             if committed.get(key) != value:
@@ -191,7 +223,7 @@ def main() -> int:
     person_id = arr("person_id")
     weight = arr("person_weight").astype(np.float64)
     cluster, _ = source_clusters(dataset, household_id)
-    people = pd.DataFrame(dict(household_id=household_id, cluster=cluster, weight=weight, worker=earnings > 0))
+    people = pd.DataFrame({"household_id": household_id, "cluster": cluster, "weight": weight, "worker": earnings > 0})
     health_columns = health_parts(sim, year)
     shared = dict(
         wanted,
@@ -206,7 +238,6 @@ def main() -> int:
         stored_input_renames=sim.stored_input_renames,
     )
 
-    failed = []
     for change in todo:
         t = time.time()
         frame = decompose_change(sim, year, change, PERSON_VARIABLES)
@@ -214,14 +245,14 @@ def main() -> int:
         index = frame["person_index"].to_numpy()
         reached = np.zeros(len(people), dtype=bool)
         reached[index] = True
-        entry = dict(
-            label=change.label,
-            amount=change.amount,
-            share=change.share,
-            adults_reached=float(weight[reached].sum()),
-            workers_reached=float(weight[reached & people["worker"].to_numpy()].sum()),
-            sample_adults_reached=int(reached.sum()),
-        )
+        entry = {
+            "label": change.label,
+            "amount": change.amount,
+            "share": change.share,
+            "adults_reached": float(weight[reached].sum()),
+            "workers_reached": float(weight[reached & people["worker"].to_numpy()].sum()),
+            "sample_adults_reached": int(reached.sum()),
+        }
         for name, column in (("without_health", "d_net_without_health"), ("with_health", "d_net_single_ptc")):
             flags = np.zeros(len(people), dtype=bool)
             flags[index] = moves_against(frame["change"], frame[column])
@@ -240,7 +271,9 @@ def main() -> int:
         frame["weight"] = weight[index]
         frame["worker"] = people["worker"].to_numpy()[index]
         rows_path.parent.mkdir(parents=True, exist_ok=True)
-        frame.to_csv(rows_path, index=False)
+        rows_tmp = rows_path.with_suffix(f".{os.getpid()}.tmp.gz")
+        frame.to_csv(rows_tmp, index=False)
+        rows_tmp.replace(rows_path)
         json_path.parent.mkdir(parents=True, exist_ok=True)
         record = dict(
             shared,
@@ -254,18 +287,16 @@ def main() -> int:
         )
         # Write to a temporary name and rename, so a stopped run never leaves half a file
         # that a rerun would take as done.
-        tmp = json_path.with_suffix(".json.tmp")
+        tmp = json_path.with_suffix(f".{os.getpid()}.json.tmp")
         tmp.write_text(json.dumps(record, indent=1) + "\n")
         tmp.replace(json_path)
         print(f"{change.label}: reached {entry['adults_reached']:,.0f}; "
               f"without health {entry['without_health']['people_on_cliff']:,.0f}, "
               f"with health {entry['with_health']['people_on_cliff']:,.0f} ({record['seconds']} s)", flush=True)
         if problems:
-            failed += problems
+            sys.exit("doesn't reproduce the committed parts:\n" + "\n".join(problems))
         del frame
         gc.collect()
-    if failed:
-        sys.exit("doesn't reproduce the committed parts:\n" + "\n".join(failed))
     print(f"done in {time.time() - started:.0f} s")
     return 0
 

@@ -2,16 +2,16 @@
 
 Written by scripts/earnings_changes_summary.py from the parts that scripts/earnings_changes.py
 writes; commit 30045d6. Each row repeats the cliff test with another change in the
-earnings of each household's two highest-income adults. Under a raise we count the adults whose
+earnings of up to two adults per household, ranked by market income. Under a raise we count the adults whose
 household's net income falls; under a cut, the adults whose household's net income rises. A raise
 in dollars reaches every measured adult; a cut in dollars, only adults whose earnings reach it; a
 change in proportion to earnings, only adults with earnings. "Counting health coverage" counts
 the premium tax credit once. Intervals: 95%, from resampling source households, sampling error only.
 The +$1,000 rows reproduce the final runs. "Versus +$1,000" is each count minus the +$1,000
 count, with a paired interval from the same resamples. "Moves $12 or less" counts the adults
-flagged whose net income moves by $12 a year or less, the size of SNAP's rounding step.
+flagged whose net income moves by $12 a year or less. Twelve dollars is one dollar of SNAP per month.
 
-## 2017 federal rules
+## 2017-oriented rules
 
 Before health coverage:
 
@@ -86,7 +86,8 @@ counted only among the adults the cut reaches, minus the cut (paired 95% interva
 | +10% / -10% | before health coverage | -27k | -248k to +188k | 0.43M | -27k | -248k to +188k |
 | +10% / -10% | counting health coverage | -499k | -1,104k to +102k | 3.38M | -499k | -1,104k to +102k |
 
-400% of the poverty line (adults whose tax unit crosses it with the change):
+400% of the poverty line (adults whose tax unit moves between below 400% and at or
+above it, using the model's truncated income percentage):
 
 | Change | Cross 400% | Lose (raise) or gain (cut) the whole credit | Of those crossing, cliff counting health | 95% interval | Credit moves most, all adults on a cliff | 95% interval |
 |---|---:|---:|---:|---|---:|---|
@@ -208,12 +209,12 @@ counted only among the adults the cut reaches, minus the cut (paired 95% interva
 | +10% / -10% | before health coverage | +160k | -33k to +345k | 0.58M | +160k | -33k to +345k |
 | +10% / -10% | counting health coverage | +1,152k | +479k to +1,835k | 4.82M | +1,152k | +479k to +1,835k |
 
-400% of the poverty line (adults whose tax unit crosses it with the change):
+400% of the poverty line (adults whose tax unit moves between below 400% and at or
+above it, using the model's truncated income percentage):
 
-Under these rules the 400% line ends no credit: PolicyEngine-US's gov.aca.ptc_income_eligibility
-admits incomes above it from 2021 through 2025, and aca_required_contribution_percentage holds the
-required contribution at 8.5% of income there. A credit that ends for these adults ends because
-8.5% of the tax unit's income reaches its benchmark premium.
+The 2025 income test allows credits above 400%, where the required contribution is 8.5%
+of income. The counts show credit starts and stops alongside the crossing. Identifying the cause
+of each start or stop would require checking eligibility and benchmark premiums.
 
 | Change | Cross 400% | Lose (raise) or gain (cut) the whole credit | Of those crossing, cliff counting health | 95% interval | Credit moves most, all adults on a cliff | 95% interval |
 |---|---:|---:|---:|---|---:|---|
@@ -259,4 +260,3 @@ The part that moves net income most against the change, counting health coverage
 | -1% | medicaid_cost 34% | snap 12% | free_school_meals 11% |
 | +10% | medicaid_cost 85% | snap 4% | chip 3% |
 | -10% | medicaid_cost 85% | msp_cost 3% | snap 3% |
-

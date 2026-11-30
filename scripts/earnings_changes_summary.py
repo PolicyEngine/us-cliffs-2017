@@ -14,8 +14,8 @@ results/parts/per_person/) and reports, for each year and change:
   half of it;
 - the part of net income that moves most against the change (for a raise, the
   largest loss; for a cut, the largest gain), as shares of the count;
-- the adults whose tax unit crosses 400% of the poverty line
-  (``aca_magi_fraction`` 4.0, where the premium tax credit ended before 2021):
+- the adults whose tax unit moves between below 400% and at or above 400%
+  of the poverty line, using the model's truncated ``aca_magi_fraction``:
   how many, how many lose (raise) or gain (cut) their tax unit's whole credit,
   how many of them face the cliff counting health coverage, and for how many
   the credit is the part that moves most against the change;
@@ -37,7 +37,7 @@ a year from rounding alone.
 
 It stops unless:
 - every part holds every change in scripts/earnings_changes.py's list;
-- the rows reproduce every part's counts;
+- the rows reproduce each part's counts of adults reached and adults on a cliff;
 - the $1,000 raise reproduces the final runs' counts, in total and by the part
   that moves most, and the counted-once recount's adults whose largest loss is
   the premium tax credit, and of them those lifted past 400% of the poverty line;
@@ -49,14 +49,14 @@ imports or cliffs2017/ has uncommitted changes.
 
 usage: python scripts/earnings_changes_summary.py [--years 2017,2025] [--changes +1000,-1000,+5000,-5000]
   # writes results/earnings_changes.json and results/earnings_changes.md
-  # (with --years, only the years named, so one year can land before the other; with --changes, only
-  # the changes named, to results/earnings_changes_partial.json and .md, so early sizes can land first)
+  # a subset of years or changes goes to results/earnings_changes_partial.json and .md
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -67,11 +67,11 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from cliffs2017.decompose import primary_driver  # noqa: E402
-from cliffs2017.run import FILENAME, REPO, REVISION  # noqa: E402
-from cliffs2017.changes import parse  # noqa: E402
-from scripts.driver_intervals import interval, resample, source_index, support  # noqa: E402
-from scripts.earnings_changes import CHANGES  # noqa: E402
+from cliffs2017.changes import parse
+from cliffs2017.decompose import primary_driver
+from cliffs2017.run import FILENAME, REPO, REVISION
+from scripts.driver_intervals import interval, resample, source_index, support
+from scripts.earnings_changes import CHANGES
 
 PARTS = ROOT / "results" / "earnings_changes" / "parts"
 OUT = ROOT / "results" / "earnings_changes.json"
@@ -132,11 +132,12 @@ def check_code(year: int, parts: list[dict]) -> dict:
             raise ValueError(f"{year}: commit {commit[:7]} doesn't hold the cliffs2017/ the parts ran")
         if script_hash_at(commit, "scripts/earnings_changes.py") != script:
             raise ValueError(f"{year}: commit {commit[:7]} doesn't hold the scripts/earnings_changes.py the parts ran")
-    return dict(commits=commits, cliffs2017_sha256=code, script_sha256=script)
+    return {"commits": commits, "cliffs2017_sha256": code, "script_sha256": script}
 
 
 def check(label: str, ours: float, committed: float) -> None:
-    if abs(ours - committed) > TOLERANCE * max(abs(committed), 1.0):
+    if not (math.isfinite(ours) and math.isfinite(committed)
+            and abs(ours - committed) <= TOLERANCE * max(abs(committed), 1.0)):
         raise ValueError(f"{label}: rows give {ours:,.6f}, committed {committed:,.6f}")
 
 
@@ -187,7 +188,7 @@ def load_year(year: int, dataset: str, wanted: list[str] | None = None) -> tuple
     Each part's dict holds the settings its changes share, its changes' totals
     under ``changes`` (in the order scripts/earnings_changes.py lists them) and
     the change files themselves under ``records``. Every part must hold every
-    change wanted; files of other changes in the list are left unread."""
+    change wanted. The loader reads per-person rows only for the wanted changes."""
     wanted = list(ORDER) if wanted is None else [key for key in ORDER if key in wanted]
     parts, rows = [], []
     for i in range(N_PARTS):
@@ -269,30 +270,36 @@ def check_base_details(year: int, base: dict) -> None:
     check(f"{year} +1000 lifted past 400%", p["crossed_400_credit_moves_most"]["adults"], loss["lifted_past_400"])
 
 
+def summary_files(years, changes) -> tuple[Path, Path]:
+    if set(years) == set(YEARS) and changes == ORDER:
+        return OUT, MARKDOWN
+    return (OUT.with_name("earnings_changes_partial.json"),
+            MARKDOWN.with_name("earnings_changes_partial.md"))
+
+
 def main() -> int:
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--years", default=",".join(str(y) for y in YEARS))
+    parser.add_argument("--years", default=",".join(str(y) for y in YEARS),
+                        help="summarize only these years; a subset goes to the partial output files")
     parser.add_argument("--changes", default=CHANGES,
                         help="summarize only these changes (they must include +1000); the output then goes to "
                              "results/earnings_changes_partial.json and .md")
     args = parser.parse_args()
     years = [int(y) for y in args.years.split(",")]
-    if not set(years) <= set(YEARS) or not years:
+    if not set(years) <= set(YEARS) or len(years) != len(set(years)):
         parser.error(f"--years takes some of {YEARS}")
     asked = [parse(text).key for text in args.changes.split(",")]
     if not set(asked) <= set(ORDER) or BASE not in asked:
         parser.error(f"--changes takes some of {CHANGES}, including +1000")
     wanted = [key for key in ORDER if key in asked]
-    partial = wanted != ORDER
-    out_path = OUT.with_name("earnings_changes_partial.json") if partial else OUT
-    markdown_path = MARKDOWN.with_name("earnings_changes_partial.md") if partial else MARKDOWN
+    out_path, markdown_path = summary_files(years, wanted)
     script = Path(__file__).resolve().relative_to(ROOT)
     dirty = subprocess.run(
         ["git", "status", "--porcelain", "--", str(script), "scripts/earnings_changes.py",
          "scripts/driver_intervals.py", "cliffs2017"],
-        cwd=ROOT, capture_output=True, text=True,
+        cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout.strip()
     if dirty:
         raise SystemExit(f"commit these first: the output records HEAD\n{dirty}")
@@ -308,16 +315,16 @@ def main() -> int:
             "(falls under a raise, rises under a cut), for several changes, with 95% percentile "
             "intervals from resampling Microcosm's source households (sampling error only)."
         ),
-        "commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip(),
+        "commit": git_bytes("rev-parse", "HEAD").decode().strip(),
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "dataset": dataset,
         "changes": wanted,
-        "partial": partial,
+        "partial": out_path != OUT,
         "draws": DRAWS,
         "seed": SEED,
         "years": {},
     }
-    for year in years:
+    def summarize_year(year):
         parts, rows = load_year(year, dataset, wanted)
         code = check_code(year, [r for p in parts for r in p["records"]])
         check_finals(year, parts)
@@ -384,8 +391,8 @@ def main() -> int:
         def paired(a, b):
             """Count ``a`` minus count ``b``, with an interval from the same resamples."""
             j, k = column_of[a], column_of[b]
-            return dict(difference=float(stats[:, j].sum() - stats[:, k].sum()),
-                        interval_95=interval(draws[:, j] - draws[:, k]))
+            return {"difference": float(stats[:, j].sum() - stats[:, k].sum()),
+                        "interval_95": interval(draws[:, j] - draws[:, k])}
 
         def versus_base(key, measure):
             """This change's count minus the $1,000 raise's, with a paired interval."""
@@ -394,7 +401,7 @@ def main() -> int:
         year_out = {"workers": workers, "parts_code": code, "changes": {}}
         for key in keys:
             entry = parts[0]["changes"][key]
-            c = dict(label=entry["label"], amount=entry["amount"], share=entry["share"])
+            c = {"label": entry["label"], "amount": entry["amount"], "share": entry["share"]}
             c["adults_reached"] = found[(key, "reached", None)]
             c["workers_reached"] = sum(p["changes"][key]["workers_reached"] for p in parts)
             for measure, column in MEASURES.items():
@@ -417,8 +424,8 @@ def main() -> int:
                     source_households_for_half=f["source_households_for_half"],
                     by_part_moving_most={k: float(v) for k, v in shares.items()},
                     by_part_moving_most_adults={k: float(v) for k, v in adults_by.items()},
-                    net_income_moves_12_or_less=dict(adults=small["adults"], interval_95=small["interval_95"],
-                                                     sample=small["sample_people_on_cliff"]),
+                    net_income_moves_12_or_less={"adults": small["adults"], "interval_95": small["interval_95"],
+                                                     "sample": small["sample_people_on_cliff"]},
                     versus_raise_1000=versus_base(key, measure),
                 )
                 check(f"{year} {key} {measure} rows vs parts", f["adults"], totals["people_on_cliff"])
@@ -435,19 +442,21 @@ def main() -> int:
         }
         year_out["raise_versus_cut"] = {
             f"{up}|{down}": {
-                measure: dict(
-                    raise_minus_cut=paired((up, measure, None), (down, measure, None)),
-                    raise_where_cut_reaches=found[(up, f"{measure}_where_cut_reaches", down)],
-                    raise_where_cut_reaches_minus_cut=paired((up, f"{measure}_where_cut_reaches", down),
+                measure: {
+                    "raise_minus_cut": paired((up, measure, None), (down, measure, None)),
+                    "raise_where_cut_reaches": found[(up, f"{measure}_where_cut_reaches", down)],
+                    "raise_where_cut_reaches_minus_cut": paired((up, f"{measure}_where_cut_reaches", down),
                                                              (down, measure, None)),
-                )
+                }
                 for measure in MEASURES
             }
             for up, down in pairs
         }
-        out["years"][str(year)] = year_out
         print(f"{year}: done, {len(rows):,} rows, {n:,} source households", flush=True)
+        return year_out
 
+    for year in years:
+        out["years"][str(year)] = summarize_year(year)
     out_path.write_text(json.dumps(out, indent=1) + "\n")
     markdown_path.write_text(render(out))
     print(markdown_path.read_text())
@@ -473,21 +482,20 @@ def render(out: dict) -> str:
         "",
         "Written by scripts/earnings_changes_summary.py from the parts that scripts/earnings_changes.py",
         f"writes; commit {out['commit'][:7]}. Each row repeats the cliff test with another change in the",
-        "earnings of each household's two highest-income adults. Under a raise we count the adults whose",
+        "earnings of up to two adults per household, ranked by market income. Under a raise we count the adults whose",
         "household's net income falls; under a cut, the adults whose household's net income rises. A raise",
         "in dollars reaches every measured adult; a cut in dollars, only adults whose earnings reach it; a",
         "change in proportion to earnings, only adults with earnings. \"Counting health coverage\" counts",
         "the premium tax credit once. Intervals: 95%, from resampling source households, sampling error only.",
         "The +$1,000 rows reproduce the final runs. \"Versus +$1,000\" is each count minus the +$1,000",
         "count, with a paired interval from the same resamples. \"Moves $12 or less\" counts the adults",
-        "flagged whose net income moves by $12 a year or less, the size of SNAP's rounding step.",
+        "flagged whose net income moves by $12 a year or less. Twelve dollars is one dollar of SNAP per month.",
         "",
     ]
     if out.get("partial"):
-        lines += ["**Partial:** only the changes " + ", ".join(out["changes"]) + "; the full set goes to",
-                  "results/earnings_changes.md once every part has run every change.", ""]
+        lines += [f"**Partial summary for {', '.join(out['years'])}.** Changes: {', '.join(out['changes'])}.", ""]
     for year, y in out["years"].items():
-        rules = "2017 federal rules" if year == "2017" else "2025 rules"
+        rules = "2017-oriented rules" if year == "2017" else "2025 rules"
         lines += [f"## {rules}", ""]
         for measure, title in (("without_health", "Before health coverage"), ("with_health", "Counting health coverage")):
             lines += [f"{title}:", "",
@@ -538,12 +546,12 @@ def render(out: dict) -> str:
                     f"{millions(w['adults'])} | {signed(wd['difference'])} | "
                     f"{signed(wd['interval_95'][0])} to {signed(wd['interval_95'][1])} |"
                 )
-        lines += ["", "400% of the poverty line (adults whose tax unit crosses it with the change):", ""]
+        lines += ["", "400% of the poverty line (adults whose tax unit moves between below 400% and at or",
+                  "above it, using the model's truncated income percentage):", ""]
         if year != "2017":
-            lines += ["Under these rules the 400% line ends no credit: PolicyEngine-US's gov.aca.ptc_income_eligibility",
-                      "admits incomes above it from 2021 through 2025, and aca_required_contribution_percentage holds the",
-                      "required contribution at 8.5% of income there. A credit that ends for these adults ends because",
-                      "8.5% of the tax unit's income reaches its benchmark premium.", ""]
+            lines += ["The 2025 income test allows credits above 400%, where the required contribution is 8.5%",
+                      "of income. The counts show credit starts and stops alongside the crossing. Identifying the cause",
+                      "of each start or stop would require checking eligibility and benchmark premiums.", ""]
         lines += [
                   "| Change | Cross 400% | Lose (raise) or gain (cut) the whole credit | Of those crossing, cliff counting health | 95% interval | Credit moves most, all adults on a cliff | 95% interval |",
                   "|---|---:|---:|---:|---|---:|---|"]
@@ -565,7 +573,7 @@ def render(out: dict) -> str:
                 cells = [f"{name} {share:.0%}" for name, share in top] + [""] * (3 - len(top))
                 lines.append(f"| {c['label']} | " + " | ".join(cells) + " |")
         lines.append("")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines).rstrip() + "\n"
 
 
 if __name__ == "__main__":
