@@ -195,12 +195,16 @@ def household_draws(dataset: USSingleYearDataset, seed: int = 0) -> np.ndarray:
     household = dataset.household
     if "household_source_id" not in household:
         return np.random.default_rng(seed).random(len(household))
-    _, cluster = np.unique(household["household_source_id"].to_numpy(), return_inverse=True)
-    return np.random.default_rng(seed).random(cluster.max() + 1)[cluster]
+    sources, cluster = np.unique(
+        household["household_source_id"].to_numpy(), return_inverse=True
+    )
+    return np.random.default_rng(seed).random(len(sources))[cluster]
 
 
 def subsample(dataset: USSingleYearDataset, fraction: float, seed: int = 0):
-    """Keep a random share of households (with all their members), reweighted."""
+    """Keep and reweight a share of whole households, with ``0 < fraction <= 1``."""
+    if not 0 < fraction <= 1:
+        raise ValueError("fraction must be greater than 0 and at most 1")
     keep = household_draws(dataset, seed) < fraction
     return _keep_households(dataset, keep, fraction)
 
