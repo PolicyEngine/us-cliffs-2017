@@ -18,13 +18,16 @@ import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib import metadata
+from itertools import pairwise
 from pathlib import Path
 
-
-REPO = Path(__file__).resolve().parents[1]
 TEAL = "#319795"  # PolicyEngine --chart-1
 SLATE = "#475569"  # --muted-foreground
 BORDER = "#E2E8F0"  # --border
+PUBLISHED_CURVE_HASHES = (
+    "10abcb9f058c23a71be67c67fce5f2d76549c246f9ca4868c6b11ad59c31522e",
+    "d3fd6dce9bacbebb787f478b58745e02d9a3afb3789fb30d1aa690db7536359e",
+)
 ENTITY_KEYS = {
     "Person": "person",
     "MaritalUnit": "marital_unit",
@@ -177,7 +180,7 @@ def compute_zoom(args: argparse.Namespace) -> None:
     print(json.dumps({"API_calls": 1, "rows": 201, "identities": residuals}))
 
 
-def read_curve(path: Path) -> list[dict[str, float]]:
+def read_curve(path: Path, earnings_grid: range) -> list[dict[str, float]]:
     with path.open() as handle:
         rows = list(csv.DictReader(handle))
     result = []
@@ -194,15 +197,32 @@ def read_curve(path: Path) -> list[dict[str, float]]:
                 )
             }
         )
+    require(
+        all(math.isfinite(value) for row in result for value in row.values()),
+        "Nonfinite curve value",
+    )
+    require(
+        [row["employment_income"] for row in result] == list(earnings_grid),
+        f"Unexpected earnings grid in {path}",
+    )
     require(all(row["tanf"] == 0 for row in result), "TANF participation changed")
     return result
 
 
 def render(args: argparse.Namespace) -> None:
+    stem = args.output_stem
+    require(
+        not any(
+            stem.with_suffix(suffix).exists()
+            for suffix in (".png", ".pdf", ".svg", ".caption.md", ".provenance.json")
+        ),
+        "Existing figure output",
+    )
     import matplotlib
 
     matplotlib.use("Agg")
-    from matplotlib import font_manager, pyplot as plt, ticker
+    from matplotlib import font_manager, ticker
+    from matplotlib import pyplot as plt
 
     require(metadata.version("matplotlib") == "3.11.2", "Pinned plotting runtime")
     if args.font is not None:
@@ -215,26 +235,40 @@ def render(args: argparse.Namespace) -> None:
             else "DejaVu Sans"
         )  # Match the existing journal-figure fallback when Inter is unavailable.
         font_manager.findfont(font_name, fallback_to_default=False)
-    base = read_curve(args.base_csv)
-    zoom = read_curve(args.zoom_csv)
-    require(len(base) == 61 and len(zoom) == 201, "Actual61+201 data rows")
-    require(
-        [r["employment_income"] for r in zoom] == list(range(33650, 33851)),
-        "The figure requires genuine1-dollar zoom observations",
-    )
+    base = read_curve(args.base_csv, range(0, 60_001, 1_000))
+    zoom = read_curve(args.zoom_csv, range(33_650, 33_851))
+    base_hash, zoom_hash = sha(args.base_csv), sha(args.zoom_csv)
+    fiscal_note = "Monthly SNAP amounts were not calculated."
+    fiscal_caption = fiscal_note
+    fiscal_attribution = None
+    if (base_hash, zoom_hash) == PUBLISHED_CURVE_HASHES:
+        fiscal_note = (
+            "Fiscal-year attribution inferred from annual totals and dated rules."
+        )
+        fiscal_caption = (
+            "We infer from these dates and annual totals that the FY2025 months lose "
+            "SNAP at this jump and the three FY2026 months retain it; we did not "
+            "calculate monthly amounts."
+        )
+        fiscal_attribution = (
+            "INFERRED from observed annual totals, dated fiscal-year rules and "
+            "calendar arithmetic; monthly amounts not calculated."
+        )
     drops = [
         (a, b)
-        for a, b in zip(zoom, zoom[1:])
+        for a, b in pairwise(zoom)
         if b["household_net_income"] - a["household_net_income"] < -50
     ]
     require(len(drops) == 1, "Expect one large observed drop within this zoom")
     before, after = drops[0]
     delta = after["household_net_income"] - before["household_net_income"]
     snap_delta = after["snap"] - before["snap"]
-    combined = sorted(
-        {row["employment_income"]: row for row in base + zoom}.values(),
-        key=lambda row: row["employment_income"],
-    )
+    require(snap_delta < 0, "Annual SNAP must fall at the observed drop")
+    snap_change = f"from ${before['snap']:,.0f} to ${after['snap']:,.0f}"
+    coarse_snap = {row["employment_income"]: row["snap"] for row in base}
+    require(coarse_snap[35_000] < coarse_snap[34_000], "Expected a later SNAP drop")
+    later_snap = f"${coarse_snap[35_000]:,.0f}" if coarse_snap[35_000] else "zero"
+    combined = sorted(base + zoom, key=lambda row: row["employment_income"])
     plt.rcParams.update(
         {
             "font.family": font_name,
@@ -247,6 +281,7 @@ def render(args: argparse.Namespace) -> None:
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
             "svg.fonttype": "path",
+            "svg.hashsalt": "snap-model-boundary-2025",
         }
     )
     fig, axes = plt.subplots(1, 2, figsize=(6.8, 5.4))
@@ -324,8 +359,11 @@ def render(args: argparse.Namespace) -> None:
     )
     figure_notes = [
         (0.235, "Calendar 2025 SNAP: Jan–Sep FY2025; Oct–Dec FY2026."),
-        (0.195, "Fiscal-year attribution inferred from annual totals and dated rules."),
-        (0.155, "At $33,727 earnings, annual SNAP falls from $597 to $183."),
+        (0.195, fiscal_note),
+        (
+            0.155,
+            f"At ${after['employment_income']:,.0f} earnings, annual SNAP falls {snap_change}.",
+        ),
         (
             0.115,
             "FY2025 categorical gross limit: Texas $2,811/month; PolicyEngine $2,810.50/month.",
@@ -359,17 +397,17 @@ def render(args: argparse.Namespace) -> None:
                 and box.y1 <= fig.bbox.height,
                 f"Clipped figure label: {label.get_text()}",
             )
-    stem = args.output_stem
     stem.parent.mkdir(parents=True, exist_ok=True)
-    for fmt in ("png", "pdf", "svg"):
-        require(not stem.with_suffix("." + fmt).exists(), "Existing figure output")
+    for fmt, figure_metadata in (
+        ("png", {}),
+        ("pdf", {"Creator": "PolicyEngine model illustration", "CreationDate": None}),
+        ("svg", {"Date": None}),
+    ):
         fig.savefig(
             stem.with_suffix("." + fmt),
             dpi=300,
             facecolor="white",
-            metadata={"Creator": "PolicyEngine model illustration"}
-            if fmt == "pdf"
-            else {},
+            metadata=figure_metadata,
         )
     plt.close(fig)
     caption = (
@@ -386,12 +424,12 @@ def render(args: argparse.Namespace) -> None:
         "break across the observed drop. "
         f"Between ${before['employment_income']:,.0f} and ${after['employment_income']:,.0f} "
         f"of earnings, we calculate annual resources falling ${-delta:,.2f} and annual SNAP "
-        "falling from $597 to $183. "
+        f"falling {snap_change}. "
         "USDA's tables set FY2025 limits for January–September and FY2026 limits for "
-        "October–December in calendar 2025. We infer from these dates and annual totals "
-        "that the FY2025 months lose SNAP at this jump and the three FY2026 months retain it; "
-        "we did not calculate monthly amounts. We calculate annual SNAP of $159 at $34,000 "
-        "and zero at $35,000 on the coarse grid, without locating the later change at $1 resolution. "
+        f"October–December in calendar 2025. {fiscal_caption} "
+        f"We calculate annual SNAP of ${coarse_snap[34_000]:,.0f} "
+        f"at $34,000 and {later_snap} at $35,000 on the coarse grid, without locating "
+        "the later change at $1 resolution. "
         "Texas's Health and Human Services Commission publishes a $2,811 monthly categorical "
         "gross-income limit for a two-person household in FY2025; PolicyEngine applies "
         "$2,810.50. This model illustration does not establish the exact Texas legal cutoff. "
@@ -402,8 +440,8 @@ def render(args: argparse.Namespace) -> None:
     stem.with_suffix(".caption.md").write_text(caption)
     report = {
         "classification": "ILLUSTRATIVE_MODEL_OUTPUTS__LEGAL_QUALIFICATION_HOLD",
-        "base_csv_sha256": sha(args.base_csv),
-        "zoom_csv_sha256": sha(args.zoom_csv),
+        "base_csv_sha256": base_hash,
+        "zoom_csv_sha256": zoom_hash,
         "base_rows": 61,
         "zoom_rows": 201,
         "combined_distinct_rows": len(combined),
@@ -415,7 +453,7 @@ def render(args: argparse.Namespace) -> None:
         "analytic_limits_or_open_endpoints": False,
         "interpolated_output_rows": 0,
         "nominal_currency_year": 2025,
-        "fiscal_year_attribution": "INFERRED from observed annual totals, dated fiscal-year rules and calendar arithmetic; monthly amounts not calculated.",
+        "fiscal_year_attribution": fiscal_attribution,
         "font": font_name,
         "figure_inches": [6.8, 5.4],
         "dpi": 300,

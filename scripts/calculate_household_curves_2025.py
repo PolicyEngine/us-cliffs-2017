@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
-
 ENTITY_KEYS = {
     "Person": "person",
     "MaritalUnit": "marital_unit",

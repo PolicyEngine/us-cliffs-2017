@@ -47,7 +47,7 @@
   ],
   "claims_limits": [
     "One explicitly selected wage earner at most per household; excludes a household if its market-income-leading adult has no wages even when another adult works.",
-    "Annual 2025 nominal wage shock and household resources on a native projection of recent official microdata; fixed law, hours and participation preferences.",
+    "Annual 2025 nominal wage shock and household resources on a native projection of the managed Populace US release; fixed law, hours and participation preferences.",
     "Resources exclude health coverage value and health costs, include modeled noncash benefits, and do not subtract rent or utility bills.",
     "Unweighted row diagnostics only; no DC or national incidence, poverty, scoring, paper estimate or figure.",
     "No 2017 law or population, historical-rule adoption, Core exact-pair qualification, or Texas TANF or other provision validation."

@@ -7,6 +7,7 @@
   "config_sha256": "ace1db95e3d4de24552a8177700311eb6935b32f6c600476a431d44c9ec18ac0",
   "script_file": "scripts/calculate_household_curves_2025.py",
   "script_sha256": "feb7ae33b137029b480b1e6afa65275f9c866f3e96532f26d1fac327867152b8",
+  "current_reproduction_script_sha256": "0d578d6d475196d1195bdf4037eaafc2c2cc6a868460429a461fd2b8caf015e9",
   "versions": {
     "policyengine": "6.19.0",
     "policyengine-us": "2.2.1",

@@ -28,10 +28,25 @@ def require(condition, message):
 
 
 def verify_seals(rows):
+    require(bool(rows), "Execution manifest needs source seals")
     for row in rows:
         require(
             digest(row["path"]) == row["sha256"], "Source seal changed: " + row["path"]
         )
+
+
+def verify_managed_cache(cache, artifact, expected_sha256):
+    require(artifact.sha256 == expected_sha256, "Bundle dataset hash mismatch")
+    bundle_cache = Path("data") / artifact.path
+    require(
+        cache.resolve() == bundle_cache.resolve(),
+        "Managed cache must be at the bundle's data path under the working directory",
+    )
+    require(
+        cache.is_file() and not cache.is_symlink() and not bundle_cache.is_symlink(),
+        "Missing regular managed cache",
+    )
+    require(digest(cache) == expected_sha256, "Managed cache hash mismatch")
 
 
 def native_periods(definition, years):
@@ -66,12 +81,14 @@ def run(inputs, execution, inputs_path):
         "Requirements lock changed",
     )
     cache = Path(execution["managed_cache"])
-    require(cache.is_file() and not cache.is_symlink(), "Missing regular managed cache")
-    require(digest(cache) == inputs["dataset_sha256"], "Managed cache hash mismatch")
 
     import policyengine as pe
     from microdf import MicroSeries
     from policyengine.core.scoping_strategy import RowFilterStrategy
+    from policyengine.provenance.manifest import get_release_manifest
+
+    artifact = get_release_manifest("us").datasets[inputs["dataset"]]
+    verify_managed_cache(cache, artifact, inputs["dataset_sha256"])
 
     def checked(series, reference=None):
         require(isinstance(series, MicroSeries), "Financial result lost MicroSeries")
@@ -122,6 +139,11 @@ def run(inputs, execution, inputs_path):
     years = sorted(int(year) for year in sim.dataset.datasets)
     require(years == inputs["expected_native_years"], "Native horizon changed")
     bundle = sim.policyengine_bundle
+    require(
+        Path(bundle["runtime_dataset_source"]).resolve() == cache.resolve()
+        and bundle["runtime_dataset_sha256"] == inputs["dataset_sha256"],
+        "Simulation did not use the sealed managed cache",
+    )
     require(
         bundle["legacy_input_renames"]
         == {"would_claim_wic": "takes_up_wic_if_eligible"},
@@ -187,7 +209,8 @@ def run(inputs, execution, inputs_path):
         "Target population length changed",
     )
 
-    snapshots = {}
+    hours = "weekly_hours_worked_before_lsr"
+    snapshots = {(hours, year, "person"): calculate(sim, hours, year).copy(deep=True)}
     for name in sim.get_input_variables(include_computed_variables=False):
         variable = sim.tax_benefit_system.get_variable(name, check_existence=True)
         if variable.unit != "currency-USD":
@@ -200,7 +223,7 @@ def run(inputs, execution, inputs_path):
             snapshots[name, period, variable.entity.key] = calculate(
                 sim, name, period, variable.entity.key
             ).copy(deep=True)
-    require(snapshots, "No primitive monetary input guards")
+    require(len(snapshots) > 1, "No primitive monetary input guards")
     for row in inputs["participation_inputs"]:
         variable = sim.tax_benefit_system.get_variable(
             row["variable"], check_existence=True
@@ -272,7 +295,10 @@ def run(inputs, execution, inputs_path):
     for (name, period, entity), original in snapshots.items():
         require(
             calculate(alt, name, period, entity).equals(original),
-            "Unrelated primitive/takeup input changed: " + name + " " + str(period),
+            "Unrelated monetary input, hours or take-up changed: "
+            + name
+            + " "
+            + str(period),
         )
         require(
             calculate(sim, name, period, entity).equals(original),
@@ -351,7 +377,7 @@ def run(inputs, execution, inputs_path):
             "zero_labor_response_and_health_values": True,
             "original_wages_and_net_unchanged": True,
             "identities_and_geography_unchanged": True,
-            "unrelated_monetary_and_participation_inputs_unchanged": True,
+            "unrelated_monetary_inputs_hours_and_participation_unchanged": True,
             "resource_accounting": True,
             "source_input_and_cache_seals_unchanged": True,
         },

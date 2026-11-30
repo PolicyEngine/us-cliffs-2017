@@ -53,7 +53,7 @@
   },
   "scope": "Genuine adjacent1-dollar model observations. Published Texas chart differs; no statutory-boundary, population or whole-law accuracy claim. No interpolation or model patch.",
   "script_sha256_scope": "Exact script executed for the sole native zoom; subsequent edits affect rendering/caption only.",
-  "current_reproduction_script_sha256": "4f729c668dc3bebbf857c5f53737ae33453628bbef812eb7bf602c0fc1b8fa6f",
+  "current_reproduction_script_sha256": "7e683648610e5cf10bb74a2b8bbdae75e18318406d0dfd5242a01e2de22ba7b4",
   "compute_zoom_AST_identical_after_layout_edit": true,
   "all390_seals_exact_scope": "Native pre/post execution only; final plot-only source edit is separately recorded.",
   "current_reproduction_config_sha256": "eb67c014d3de6a5d2965d00ebde1e1c368868936dc0a45178c3896e7ec46502f",

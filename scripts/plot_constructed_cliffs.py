@@ -13,6 +13,7 @@ import hashlib
 import importlib.metadata
 import json
 import math
+import os
 import platform
 import sys
 from itertools import pairwise
@@ -312,7 +313,7 @@ def render_figure(output_dir: Path) -> dict:
         "png_dpi": DPI,
         "outputs": [
             {
-                "path": str(p.relative_to(Path(__file__).resolve().parents[1])),
+                "path": os.path.relpath(p, start=Path(__file__).resolve().parents[1]),
                 "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
                 "bytes": p.stat().st_size,
             }
@@ -345,7 +346,7 @@ def main() -> None:
         "caption": CAPTION,
         "data_source": "Explicitly chosen hypothetical functions; no external data",
         "terminology_reference": {
-            "authors": ["Henrik Kleven", "Mazen Waseem"],
+            "authors": ["Henrik Kleven", "Mazhar Waseem"],
             "year": 2013,
             "journal": "Quarterly Journal of Economics",
             "volume": 128,

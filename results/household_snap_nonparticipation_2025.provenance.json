@@ -11,6 +11,7 @@
   "data_sha256": "10abcb9f058c23a71be67c67fce5f2d76549c246f9ca4868c6b11ad59c31522e",
   "immutable_driver": "scripts/calculate_household_curves_2025.py",
   "driver_sha256": "feb7ae33b137029b480b1e6afa65275f9c866f3e96532f26d1fac327867152b8",
+  "current_reproduction_driver_sha256": "0d578d6d475196d1195bdf4037eaafc2c2cc6a868460429a461fd2b8caf015e9",
   "versions": {
     "policyengine": "6.19.0",
     "policyengine-us": "2.2.1",
