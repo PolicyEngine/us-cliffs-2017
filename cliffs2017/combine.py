@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from collections import Counter
 
 ADDITIVE = [
@@ -89,13 +90,19 @@ def setting(result, key):
     return comparable(key, result.get(key, DEFAULTS.get(key)))
 
 
+def is_finite_number(value):
+    return (isinstance(value, int) and not isinstance(value, bool)) or (
+        isinstance(value, float) and math.isfinite(value)
+    )
+
+
 def add_totals(results, key):
     """Sum each total over the parts, leaving out any total a part lacks a number for."""
     names = sorted(set().union(*(r[key] for r in results)))
     out, left_out = {}, {}
     for name in names:
         values = [(r["part"], r[key].get(name)) for r in results]
-        bad = [(part, v) for part, v in values if isinstance(v, bool) or not isinstance(v, (int, float))]
+        bad = [(part, v) for part, v in values if not is_finite_number(v)]
         if bad:
             left_out[name] = "; ".join(f"part {part}: {v!r}"[:200] for part, v in bad)
         else:
@@ -107,20 +114,32 @@ def add_dicts(dicts):
     out = Counter()
     for d in dicts:
         for key, value in d.items():
-            if isinstance(value, (int, float)):
-                out[key] += value
+            if not is_finite_number(value):
+                raise ValueError(f"invalid cliff driver total for {key!r}: {value!r}")
+            out[key] += value
     return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
 
 def quadrature(dicts):
     keys = dicts[0].keys()
-    return {k: math.sqrt(sum(d[k] ** 2 for d in dicts)) for k in keys}
+    if any(d.keys() != keys for d in dicts[1:]):
+        raise ValueError("parts disagree on standard error keys")
+    out = {}
+    for key in keys:
+        errors = [d[key] for d in dicts]
+        variance = sum(error * error for error in errors)
+        # Use a scaled norm when the variance underflows or overflows.
+        out[key] = (
+            math.sqrt(variance)
+            if sys.float_info.min <= variance <= sys.float_info.max
+            else math.hypot(*errors)
+        )
+    return out
 
 
 def combine(results: list[dict], expect: dict | None = None) -> dict:
     if not results:
         raise ValueError("no parts to combine")
-    first = results[0]
     for key in SAME:
         values = [json.dumps(setting(r, key), sort_keys=True) for r in results]
         if len(set(values)) > 1:
@@ -131,16 +150,24 @@ def combine(results: list[dict], expect: dict | None = None) -> dict:
                 raise ValueError(
                     f"{r.get('_file', 'a part')} records {key}={setting(r, key)!r}, expected {value!r}"
                 )
-    parts = first["parts"]
-    indices = sorted(r["part"] for r in results)
-    if indices != list(range(parts)):
+    parts = results[0]["parts"]
+    indices = [r.get("part") for r in results]
+    if (
+        len(indices) != parts
+        or any(type(index) is not int for index in indices)
+        or sorted(indices) != list(range(parts))
+    ):
         raise ValueError(f"expected parts 0..{parts - 1} once each, got {indices}")
+    results = sorted(results, key=lambda r: r["part"])
+    first = results[0]
 
     out = {key: first.get(key, DEFAULTS.get(key)) for key in SAME if key in first or key in DEFAULTS}
     for key in ADDITIVE:
         if all(key in r for r in results):
             out[key] = sum(r[key] for r in results)
-    out["share_of_workers_on_cliff"] = out["workers_on_cliff"] / out["workers"]
+    out["share_of_workers_on_cliff"] = (
+        out["workers_on_cliff"] / out["workers"] if out["workers"] else 0.0
+    )
     out["mean_cliff_gap_on_cliff"] = (
         out["cliff_gap_total"] / out["people_on_cliff"] if out["people_on_cliff"] else 0.0
     )
@@ -183,15 +210,22 @@ def combine(results: list[dict], expect: dict | None = None) -> dict:
         if "medicaid_cost" not in out["program_totals"]:
             raise ValueError("a health run's parts must all compute medicaid_cost")
         cost = out["program_totals"]["medicaid_cost"]
-        spending = first["medicaid_totals"]["spending_total"]
-        gap = abs(cost - spending) / spending
-        out["medicaid_value_check"] = dict(
-            medicaid_cost_total=cost, spending_total=spending, relative_gap=gap
-        )
+        if not is_finite_number(cost):
+            raise ValueError("a health run's combined medicaid_cost must be finite")
+        spending = first["medicaid_totals"].get("spending_total")
+        if not is_finite_number(spending) or spending < 0:
+            raise ValueError("a health run's spending_total must be finite and nonnegative")
+        if spending == 0:
+            gap = 0.0 if cost == 0 else math.inf
+        else:
+            gap = abs(cost - spending) / spending
         if gap > MEDICAID_TOLERANCE:
             raise ValueError(
                 f"Medicaid value ${cost:,.0f} misses the spending it spreads, ${spending:,.0f}"
             )
+        out["medicaid_value_check"] = dict(
+            medicaid_cost_total=cost, spending_total=spending, relative_gap=gap
+        )
     out["seconds"] = sum(r["timing_seconds"]["total"] for r in results)
     out["part_files"] = sorted(r.get("_file", "") for r in results)
     return out
