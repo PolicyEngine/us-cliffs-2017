@@ -51,8 +51,6 @@ import numpy as np
 import pandas as pd
 from huggingface_hub import hf_hub_download
 
-from cliffs2017.deflate import deflate, partition, subsample
-
 ROOT = Path(__file__).resolve().parents[1]
 
 REPO = "policyengine/populace-us"
@@ -97,6 +95,8 @@ PROGRAM_PEOPLE = {
 
 def load_dataset(year: int, fraction: float, seed: int, system, parts: int = 1, part: int = 0):
     from policyengine_us.data.dataset_schema import USSingleYearDataset
+
+    from cliffs2017.deflate import deflate, partition, subsample
 
     path = hf_hub_download(REPO, FILENAME, repo_type="dataset", revision=REVISION)
     dataset = USSingleYearDataset(path)
