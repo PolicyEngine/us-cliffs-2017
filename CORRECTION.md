@@ -2,6 +2,8 @@
 
 PolicyEngine, November 2026
 
+As of 11 November 2026, "the current model" and "current PolicyEngine-US" on this page mean PolicyEngine-US 2.116.0 with policyengine-core 3.34.10, run on Microcosm build `populace-us-2024-spm-20260909`. The figures from it are a snapshot of that version; the model has changed since.
+
 ## What we said
 
 In April 2025 we estimated that, in 2025, 7.4 million people would see their household's net income fall if they earned $1,000 more. We estimated that they lived in 4.4 million households with 13.8 million people in all, and that 3.5% of workers faced such a cliff before counting health coverage.
