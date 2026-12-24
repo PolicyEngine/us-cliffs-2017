@@ -2,7 +2,7 @@
 
 Model: PolicyEngine-US 1.251.1 (main at c379969db9, 2025-04-16 23:31 UTC), on
 policyengine-core 3.16.6. Data: enhanced_cps_2024.h5 at Hugging Face revision
-da98b4fa (uploaded 2025-04-01, the last upload before 17 April 2025).
+7753fd78 (uploaded 2025-04-01, the last upload before 17 April 2025).
 Method as in the April 2025 analysis: weighted sums of is_on_cliff for 2025,
 households with anyone on a cliff, and household_size of those households.
 
@@ -20,7 +20,7 @@ import pandas as pd
 HERE = Path(__file__).parent
 DATASET = (
     "hf://policyengine/policyengine-us-data/enhanced_cps_2024.h5"
-    "@da98b4faccf44492e91d80c0112a34ef6c3da0bd"
+    "@7753fd7848705c7baa913b7fc78f9bdc9151808a"
 )
 YEAR = 2025
 

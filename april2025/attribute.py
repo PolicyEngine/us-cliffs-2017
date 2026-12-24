@@ -38,7 +38,7 @@ import pandas as pd
 HERE = Path(__file__).parent
 DATASET = (
     "hf://policyengine/policyengine-us-data/enhanced_cps_2024.h5"
-    "@da98b4faccf44492e91d80c0112a34ef6c3da0bd"
+    "@7753fd7848705c7baa913b7fc78f9bdc9151808a"
 )
 YEAR = 2025
 DRAWN = ["meets_ssi_resource_test", "would_claim_wic", "is_wic_at_nutritional_risk"]
