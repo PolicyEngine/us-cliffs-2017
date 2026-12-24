@@ -17,7 +17,7 @@ The per-person files the scripts also write (`*.csv`, `*.csv.gz`) stay out of gi
 
 - PolicyEngine-US 1.251.1: commit c379969db9 of [PolicyEngine/policyengine-us](https://github.com/PolicyEngine/policyengine-us), the main branch on 16 April 2025.
 - policyengine-core 3.16.6, numpy 1.26.4, pandas 2.2.3, microdf-python 1.5.12, h5py 3.16.0, Python 3.12.
-- Data: `enhanced_cps_2024.h5` from [policyengine/policyengine-us-data](https://huggingface.co/policyengine/policyengine-us-data) at revision 7753fd7848705c7baa913b7fc78f9bdc9151808a, uploaded 1 April 2025, the last upload before the April estimate. The saved result files name it by its earlier revision, da98b4fa, which no longer resolves. The file is the same: SHA-256 099e976f0a3672be74865ee70c90e8728319ddee967ba0b1c6877082aaa99eda.
+- Data: `enhanced_cps_2024.h5` from [policyengine/policyengine-us-data](https://huggingface.co/policyengine/policyengine-us-data) at revision 7753fd7848705c7baa913b7fc78f9bdc9151808a, uploaded 1 April 2025, the last upload before the April estimate. Three of the saved result files name it by its earlier revision, da98b4fa, which no longer resolves. The file is the same: SHA-256 099e976f0a3672be74865ee70c90e8728319ddee967ba0b1c6877082aaa99eda.
 - stub/policyengine_us_data stands in for the policyengine-us-data package of that time, whose releases PyPI no longer serves. PolicyEngine-US 1.251.1 imports three names from it: two that only set a default dataset, and the ZIP code table (the file at policyengine-us-data commit 95ca7930). On survey data, the zip_code formula samples each household's ZIP code from that table with a fixed seed, and the county formula looks the ZIP code up in it.
 
 ```bash
