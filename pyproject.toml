@@ -6,7 +6,7 @@ requires-python = ">=3.13,<3.14"
 license = "MIT"
 dependencies = [
     "policyengine-us==2.116.0",
-    "policyengine-core==3.34.10",
+    "policyengine-core==3.63.0",
     "huggingface-hub==2.4.0",
     "numpy==2.5.4",
     "pandas==3.1.1",

@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.audit_parameters import ParameterRecorder, traced_reads  # noqa: E402
+from scripts.audit_parameters import ParameterRecorder  # noqa: E402
 
 YEAR = 2017
 
@@ -30,20 +30,14 @@ def filer(state):
     }
 
 
-def traced(system, state, variable, extend=True):
+def traced(system, state, variable):
     """Calculate a variable with tracing on; return the value and the reads."""
     from policyengine_us import Simulation
 
-    def run():
-        sim = Simulation(tax_benefit_system=system, situation=filer(state))
-        sim.trace = True
-        sim.tracer = ParameterRecorder()
-        return np.asarray(sim.calculate(variable, YEAR)), sim.tracer.reads
-
-    if extend:
-        with traced_reads():
-            return run()
-    return run()
+    sim = Simulation(tax_benefit_system=system, situation=filer(state))
+    sim.trace = True
+    sim.tracer = ParameterRecorder()
+    return np.asarray(sim.calculate(variable, YEAR)), sim.tracer.reads
 
 
 def untraced(system, state, variable):
@@ -61,10 +55,8 @@ def untraced(system, state, variable):
         ("CA", "ca_income_tax_before_credits", CA_SINGLE_RATES),
     ],
 )
-def test_logs_reads_core_misses(system, state, variable, name):
-    _, plain_reads = traced(system, state, variable, extend=False)
+def test_core_logs_path_and_scale_reads(system, state, variable, name):
     _, reads = traced(system, state, variable)
-    assert name not in plain_reads  # the gap the extensions close
     assert reads[name] == f"{YEAR}-01-01"
 
 
@@ -86,27 +78,35 @@ def test_logs_reads_at_a_later_instant(system):
     """Virginia TANF reads its need standards as of October 2020, by path."""
     from policyengine_us import Simulation
 
-    with traced_reads():
-        sim = Simulation(tax_benefit_system=system, situation=filer("VA"))
-        sim.trace = True
-        sim.tracer = ParameterRecorder()
-        sim.calculate("va_tanf_need_standard", f"{YEAR}-01")
+    sim = Simulation(tax_benefit_system=system, situation=filer("VA"))
+    sim.trace = True
+    sim.tracer = ParameterRecorder()
+    sim.calculate("va_tanf_need_standard", f"{YEAR}-01")
     instants = sim.tracer.instants
     assert instants["gov.states.va.dss.tanf.need_standard.group2.main"] == {"2020-10-01"}
     assert "2017-01-01" in instants["gov.states.va.dss.tanf.max_unit_size"]
 
 
-def test_restores_core_tracing(system):
-    from policyengine_core.tracers import tracing_parameter_node_at_instant as tracing
+def test_scale_read_records_one_schedule(system, monkeypatch):
+    events = []
+    record = ParameterRecorder.record_parameter_access
 
-    before = (
-        tracing.TracingParameterNode.__getattr__,
-        tracing.TracingParameterNodeAtInstant.get_traced_child,
+    def capture(self, parameter, period, branch_name, value):
+        if str(parameter) == CA_SINGLE_RATES:
+            events.append((str(period), value))
+        record(self, parameter, period, branch_name, value)
+
+    monkeypatch.setattr(ParameterRecorder, "record_parameter_access", capture)
+    traced(system, "CA", "ca_income_tax_before_credits")
+
+    instant = f"{YEAR}-01-01"
+    scale = system.parameters(instant).gov.states.ca.tax.income.rates.single
+    assert len(events) == 1
+    assert events[0] == (
+        instant,
+        {
+            "type": type(scale).__name__,
+            "thresholds": list(scale.thresholds),
+            "rates": list(scale.rates),
+        },
     )
-    with traced_reads():
-        pass
-    after = (
-        tracing.TracingParameterNode.__getattr__,
-        tracing.TracingParameterNodeAtInstant.get_traced_child,
-    )
-    assert after == before
